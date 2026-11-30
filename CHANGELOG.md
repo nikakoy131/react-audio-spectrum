@@ -34,6 +34,8 @@
 
 ### Changed
 
+- The upstream demo (`docs/`, `example/`) is removed from the repository; the
+  live demo stays at hu-ke.github.io.
 - License: MIT (as upstream now uses), with a LICENSE file; it was ISC.
 
 - Defaults: `meterCount` 160 (the old default expression gave the same value).

@@ -16,7 +16,7 @@
     "browser": true,
     "es2024": true
   },
-  "ignorePatterns": ["dist", "docs", "example"],
+  "ignorePatterns": ["dist"],
   "rules": {
     "react/react-in-jsx-scope": "off"
   }
