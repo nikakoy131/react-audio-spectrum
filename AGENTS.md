@@ -36,5 +36,3 @@ changes with `!` or a `BREAKING CHANGE:` footer.
   cached per element in a module-level WeakMap and never torn down.
 - `isolatedDeclarations` is on (tsdown emits the .d.ts without the TypeScript
   API, which TypeScript 7 lacks): exported values need explicit types.
-- `docs/` and `example/` are the upstream demo (Create React App), not
-  maintained here.
