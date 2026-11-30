@@ -13,7 +13,7 @@
     "canvas",
     "web-audio"
   ],
-  "license": "ISC",
+  "license": "MIT",
   "author": "huke <403392669@qq.com>",
   "contributors": [
     "nikakoy131"

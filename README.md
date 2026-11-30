@@ -58,19 +58,20 @@ analyser silence.
 
 ## Props
 
-| Prop         | Description                                   | Type                                          | Default          |
-| ------------ | --------------------------------------------- | --------------------------------------------- | ---------------- |
-| `audioId`    | id of the target audio element                | `string`                                      | -                |
-| `audioEle`   | the target audio element                      | `HTMLMediaElement`                            | -                |
-| `id`         | canvas id                                     | `string`                                      | generated        |
-| `width`      | canvas width                                  | `number`                                      | `300`            |
-| `height`     | canvas height                                 | `number`                                      | `200`            |
-| `capColor`   | color of the caps                             | `string`                                      | `'#FFF'`         |
-| `capHeight`  | height of the caps                            | `number`                                      | `2`              |
-| `meterWidth` | width of one meter                            | `number`                                      | `2`              |
-| `meterCount` | number of meters                              | `number`                                      | `160`            |
-| `meterColor` | a CSS color, or gradient stops (top → bottom) | `string \| { stop: number; color: string }[]` | red → cyan → red |
-| `gap`        | gap between meters                            | `number`                                      | `10`             |
+| Prop         | Description                                                       | Type                                          | Default          |
+| ------------ | ----------------------------------------------------------------- | --------------------------------------------- | ---------------- |
+| `audioId`    | id of the target audio element                                    | `string`                                      | -                |
+| `audioEle`   | the target audio element                                          | `HTMLMediaElement`                            | -                |
+| `id`         | canvas id                                                         | `string`                                      | generated        |
+| `width`      | canvas width                                                      | `number`                                      | `300`            |
+| `height`     | canvas height                                                     | `number`                                      | `200`            |
+| `capColor`   | color of the caps                                                 | `string`                                      | `'#FFF'`         |
+| `capHeight`  | height of the caps                                                | `number`                                      | `2`              |
+| `meterWidth` | width of one meter                                                | `number`                                      | `2`              |
+| `meterCount` | number of meters                                                  | `number`                                      | `160`            |
+| `meterColor` | a CSS color, or gradient stops (top → bottom)                     | `string \| { stop: number; color: string }[]` | red → cyan → red |
+| `gap`        | gap between meters                                                | `number`                                      | `10`             |
+| `silent`     | analyse without playing: the sound no longer reaches the speakers | `boolean`                                     | `false`          |
 
 ## Development
 
@@ -85,4 +86,4 @@ with `npx playwright install chromium`.
 
 ## License
 
-ISC
+MIT, see [LICENSE](LICENSE).

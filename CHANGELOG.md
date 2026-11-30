@@ -11,6 +11,11 @@
 - The meter gradient now spans the canvas height (it was fixed at 300px), so
   canvases shorter than 300px show more of the gradient.
 
+### Added
+
+- `silent` prop: analyse the audio without playing it to the speakers (as in
+  upstream 0.1.5); it can change while playing.
+
 ### Fixed
 
 - The ref is forwarded to the canvas. Inside a transition that needs a ref
@@ -28,6 +33,8 @@
 - `meterColor` as a plain color string works.
 
 ### Changed
+
+- License: MIT (as upstream now uses), with a LICENSE file; it was ISC.
 
 - Defaults: `meterCount` 160 (the old default expression gave the same value).
 - Built with tsdown; linted with oxlint, formatted with oxfmt, type-checked with
