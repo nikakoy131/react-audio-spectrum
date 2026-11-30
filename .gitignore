@@ -1,3 +1,7 @@
 node_modules
+dist
+coverage
 .vscode
-lib
+.vitest-attachments
+__screenshots__
+.vitest
