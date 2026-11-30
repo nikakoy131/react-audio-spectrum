@@ -1,0 +1,44 @@
+# Runs for pull requests into master and for master itself: typecheck, lint,
+# format check and the browser tests (real Chromium) on React 19, the tests
+# again on React 18, and a build plus a check of what `npm pack` would publish.
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (React ${{ matrix.react }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        react: [19, 18]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Use React ${{ matrix.react }}
+        if: matrix.react != 19
+        run: >-
+          npm install --no-save --no-audit --no-fund
+          react@${{ matrix.react }} react-dom@${{ matrix.react }}
+          @types/react@${{ matrix.react }} @types/react-dom@${{ matrix.react }}
+      - run: npx playwright install --with-deps chromium
+      - name: Typecheck, lint, format
+        if: matrix.react == 19
+        run: npm run typecheck && npm run lint && npm run format:check
+      - run: npm test
+      - name: Build and pack
+        if: matrix.react == 19
+        run: npm run build && npm pack --dry-run
