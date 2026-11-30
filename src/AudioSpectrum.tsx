@@ -38,6 +38,11 @@ export type AudioSpectrumProps = {
   meterColor?: string | MeterColor[];
   /** gap between meters in px (default 10) */
   gap?: number;
+  /**
+   * analyse without playing: the element's sound no longer reaches the
+   * speakers (default false)
+   */
+  silent?: boolean;
 } & Omit<CanvasHTMLAttributes<HTMLCanvasElement>, 'id' | 'width' | 'height'>;
 
 type DrawOptions = Required<
@@ -61,7 +66,13 @@ const DEFAULT_METER_COLOR: MeterColor[] = [
 /** frequency value (0-255) that reaches the top of the canvas */
 const FULL_SCALE = 270;
 
-type AudioGraph = { context: AudioContext; analyser: AnalyserNode };
+type AudioGraph = {
+  context: AudioContext;
+  source: MediaElementAudioSourceNode;
+  analyser: AnalyserNode;
+  /** whether the source is connected to the speakers */
+  audible: boolean;
+};
 
 /**
  * One audio graph per media element, shared by every spectrum drawing it.
@@ -79,13 +90,20 @@ function audioGraph(media: HTMLMediaElement): AudioGraph {
     analyser.smoothingTimeConstant = 0.8;
     analyser.fftSize = 2048;
     const source = context.createMediaElementSource(media);
-    // the analyser only listens; the sound still goes to the speakers
+    // the analyser only listens; setAudible decides about the speakers
     source.connect(analyser);
-    source.connect(context.destination);
-    graph = { context, analyser };
+    graph = { context, source, analyser, audible: false };
     graphs.set(media, graph);
   }
   return graph;
+}
+
+/** once routed through Web Audio, the element is heard only via this link */
+function setAudible(graph: AudioGraph, audible: boolean): void {
+  if (graph.audible === audible) return;
+  if (audible) graph.source.connect(graph.context.destination);
+  else graph.source.disconnect(graph.context.destination);
+  graph.audible = audible;
 }
 
 function findMedia(
@@ -119,6 +137,7 @@ const AudioSpectrum: ForwardRefExoticComponent<
     meterCount = 160,
     meterColor = DEFAULT_METER_COLOR,
     gap = 10,
+    silent = false,
     ...canvasProps
   },
   ref,
@@ -146,6 +165,8 @@ const AudioSpectrum: ForwardRefExoticComponent<
       gap,
     };
   });
+
+  const silentRef = useRef(silent);
 
   useEffect(() => {
     const media = findMedia(audioId, audioEle);
@@ -214,6 +235,7 @@ const AudioSpectrum: ForwardRefExoticComponent<
     const start = () => {
       playing = true;
       const graph = audioGraph(media);
+      setAudible(graph, !silentRef.current);
       analyser = graph.analyser;
       // a context created before any user gesture starts suspended
       if (graph.context.state === 'suspended') {
@@ -238,6 +260,14 @@ const AudioSpectrum: ForwardRefExoticComponent<
       frame = 0;
     };
   }, [audioId, audioEle]);
+
+  // `silent` can change while playing; a graph created later reads the ref
+  useEffect(() => {
+    silentRef.current = silent;
+    const media = findMedia(audioId, audioEle);
+    const graph = media && graphs.get(media);
+    if (graph) setAudible(graph, !silent);
+  }, [silent, audioId, audioEle]);
 
   return (
     <canvas

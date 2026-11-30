@@ -99,6 +99,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** how many of the recorded calls targeted the speakers */
+const toSpeakers = (calls: unknown[][]) =>
+  calls.filter(([target]) => target instanceof AudioDestinationNode).length;
+
 const canvasOf = (container: HTMLElement) =>
   container.querySelector('canvas') as HTMLCanvasElement;
 
@@ -240,5 +244,22 @@ describe('AudioSpectrum', () => {
     expect(error).toHaveBeenCalledWith(
       'react-audio-spectrum2: target audio element not found',
     );
+  });
+
+  it('stays off the speakers when silent, and follows the prop', async () => {
+    const connect = vi.spyOn(AudioNode.prototype, 'connect');
+    const disconnect = vi.spyOn(AudioNode.prototype, 'disconnect');
+    const audio = newAudio();
+    const { container, rerender } = await render(
+      <AudioSpectrum audioEle={audio} silent />,
+    );
+    await audio.play();
+    await expect.poll(() => litPixels(canvasOf(container))).toBeGreaterThan(0);
+    expect(toSpeakers(connect.mock.calls)).toBe(0);
+
+    await rerender(<AudioSpectrum audioEle={audio} />);
+    expect(toSpeakers(connect.mock.calls)).toBe(1);
+    await rerender(<AudioSpectrum audioEle={audio} silent />);
+    expect(toSpeakers(disconnect.mock.calls)).toBe(1);
   });
 });
