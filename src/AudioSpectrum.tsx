@@ -1,222 +1,253 @@
-import React, {
-  CSSProperties, useRef, useEffect, HTMLProps, useCallback,
+import {
+  forwardRef,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  type CanvasHTMLAttributes,
+  type ForwardRefExoticComponent,
+  type RefAttributes,
 } from 'react';
 
-type MeterColor = {
-  stop: number,
-  color: CSSProperties['color'],
+export type MeterColor = {
+  /** position in the gradient, 0 (top) to 1 (bottom) */
+  stop: number;
+  color: string;
 };
 
 export type AudioSpectrumProps = {
-  id: string,
-  width: number,
-  height: number,
-  audioId?: string,
-  audioEle?: HTMLAudioElement,
-  capColor: CSSProperties['color'],
-  capHeight: number,
-  meterWidth: number,
-  meterCount: number,
-  meterColor: string | MeterColor[],
-  gap: number,
-} & HTMLProps<HTMLCanvasElement>;
+  /** canvas id; a generated one by default */
+  id?: string;
+  /** canvas width in px (default 300) */
+  width?: number;
+  /** canvas height in px (default 200) */
+  height?: number;
+  /** id of the target <audio>/<video> element; wins over `audioEle` */
+  audioId?: string;
+  /** the target <audio>/<video> element itself */
+  audioEle?: HTMLMediaElement | null;
+  /** color of the caps above the meters (default '#FFF') */
+  capColor?: string;
+  /** height of the caps in px (default 2) */
+  capHeight?: number;
+  /** width of one meter in px (default 2) */
+  meterWidth?: number;
+  /** number of meters (default 160) */
+  meterCount?: number;
+  /** a CSS color, or gradient stops from top to bottom */
+  meterColor?: string | MeterColor[];
+  /** gap between meters in px (default 10) */
+  gap?: number;
+} & Omit<CanvasHTMLAttributes<HTMLCanvasElement>, 'id' | 'width' | 'height'>;
 
-type PlayStatus = 'PAUSED' | 'PLAYING';
+type DrawOptions = Required<
+  Pick<
+    AudioSpectrumProps,
+    | 'capColor'
+    | 'capHeight'
+    | 'meterWidth'
+    | 'meterCount'
+    | 'meterColor'
+    | 'gap'
+  >
+>;
 
-const defaultProps = {
-  width: 300,
-  height: 200,
-  capColor: '#FFF',
-  capHeight: 2,
-  meterWidth: 2,
-  meterCount: 40 * (2 + 2),
-  meterColor: [
-    { stop: 0, color: '#f00' },
-    { stop: 0.5, color: '#0CD7FD' },
-    { stop: 1, color: 'red' },
-  ],
-  gap: 10, // gap between meters
-};
+const DEFAULT_METER_COLOR: MeterColor[] = [
+  { stop: 0, color: '#f00' },
+  { stop: 0.5, color: '#0CD7FD' },
+  { stop: 1, color: 'red' },
+];
 
-function getRandomId(len: number) {
-  const str = '1234567890-qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM';
+/** frequency value (0-255) that reaches the top of the canvas */
+const FULL_SCALE = 270;
 
-  return Array.from({ length: len })
-    .reduce((acc: string) => acc.concat(
-      str[Math.floor((Math.random() * str.length))],
-    ), '');
+type AudioGraph = { context: AudioContext; analyser: AnalyserNode };
+
+/**
+ * One audio graph per media element, shared by every spectrum drawing it.
+ * `createMediaElementSource` may be called only once per element: a second
+ * call (remount, StrictMode, two spectrums) would throw, and a new
+ * AudioContext per play would leak contexts.
+ */
+const graphs = new WeakMap<HTMLMediaElement, AudioGraph>();
+
+function audioGraph(media: HTMLMediaElement): AudioGraph {
+  let graph = graphs.get(media);
+  if (!graph) {
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.smoothingTimeConstant = 0.8;
+    analyser.fftSize = 2048;
+    const source = context.createMediaElementSource(media);
+    // the analyser only listens; the sound still goes to the speakers
+    source.connect(analyser);
+    source.connect(context.destination);
+    graph = { context, analyser };
+    graphs.set(media, graph);
+  }
+  return graph;
 }
 
-export default function AudioSpectrum({
-  width = defaultProps.width,
-  height = defaultProps.height,
-  capColor = defaultProps.capColor,
-  capHeight = defaultProps.capHeight,
-  meterWidth = defaultProps.meterWidth,
-  meterCount = defaultProps.meterCount,
-  meterColor = defaultProps.meterColor,
-  gap = defaultProps.gap,
-  id = getRandomId(50),
-  audioEle: propsAudioEl,
-  audioId,
-  ...restProps
-}: AudioSpectrumProps) {
-  const animationId = useRef<number | null>(null);
-  const canvasId = id;
-  const audioContext = useRef<AudioContext | null>(null);
-  const audioCanvas = useRef<HTMLCanvasElement | null>(null);
-  const playStatus = useRef<PlayStatus | null>(null);
-  const mediaEleSource = useRef<MediaElementAudioSourceNode | null>(null);
-  const analyser = useRef<AnalyserNode | null>(null);
-  const audioEle = useRef<HTMLAudioElement | null>(null);
+function findMedia(
+  audioId: string | undefined,
+  audioEle: HTMLMediaElement | null | undefined,
+): HTMLMediaElement | null {
+  if (audioId) {
+    const element = document.getElementById(audioId);
+    return element instanceof HTMLMediaElement ? element : null;
+  }
+  return audioEle ?? null;
+}
+
+/**
+ * Draws the frequency spectrum of an <audio> (or <video>) element on a
+ * canvas while it plays; when it pauses, the caps fall and drawing stops.
+ * The ref points at the canvas.
+ */
+const AudioSpectrum: ForwardRefExoticComponent<
+  AudioSpectrumProps & RefAttributes<HTMLCanvasElement>
+> = forwardRef<HTMLCanvasElement, AudioSpectrumProps>(function AudioSpectrum(
+  {
+    id,
+    width = 300,
+    height = 200,
+    audioId,
+    audioEle,
+    capColor = '#FFF',
+    capHeight = 2,
+    meterWidth = 2,
+    meterCount = 160,
+    meterColor = DEFAULT_METER_COLOR,
+    gap = 10,
+    ...canvasProps
+  },
+  ref,
+) {
+  const generatedId = useId();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  useImperativeHandle(ref, () => canvasRef.current as HTMLCanvasElement, []);
 
-  const prepareElements = useCallback(() => {
-    if (!audioId && !propsAudioEl) {
-      console.error('target audio not found!');
-      return;
-    }
-    if (audioId) {
-      audioEle.current = document.getElementById(audioId) as HTMLAudioElement;
-    } else if (propsAudioEl) {
-      audioEle.current = propsAudioEl;
-    }
-    audioCanvas.current = canvasRef.current;
-  }, [audioId, propsAudioEl]);
-
-  const drawSpectrum = useCallback((currentAnalyser: AnalyserNode) => {
-    const cWidth = audioCanvas.current!.width;
-    const cHeight = audioCanvas.current!.height - capHeight;
-    // store the vertical position of hte caps for the previous frame
-    const capYPositionArray: number[] = [];
-    const ctx = audioCanvas.current!.getContext('2d')!;
-    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-
-    if (Array.isArray(meterColor)) {
-      const stops = meterColor;
-      stops.forEach((stop) => {
-        gradient.addColorStop(stop.stop, stop.color as string);
-      });
-    } else if (typeof meterColor === 'string') {
-      // gradient = this.props.meterColor
-    }
-
-    const drawMeter = () => {
-      // item value of array: 0 - 255
-      const array = new Uint8Array(currentAnalyser.frequencyBinCount);
-      currentAnalyser.getByteFrequencyData(array);
-      if (playStatus.current === 'PAUSED') {
-        // for (let i = array.length - 1; i >= 0; i--) {
-        //   array[i] = 0;
-        // }
-        array.fill(0);
-        const allCapsReachBottom = !capYPositionArray.some((cap) => cap > 0);
-        if (allCapsReachBottom) {
-          ctx.clearRect(0, 0, cWidth, cHeight + capHeight);
-          // since the sound is top and animation finished,
-          // stop the requestAnimation to prevent potential memory leak,THIS IS VERY IMPORTANT!
-          cancelAnimationFrame(animationId.current!);
-          return;
-        }
-      }
-      // sample limited data from the total array
-      const step = Math.round(array.length / meterCount);
-      ctx.clearRect(0, 0, cWidth, cHeight + capHeight);
-      // eslint-disable-next-line no-plusplus
-      for (let i = 0; i < meterCount; i++) {
-        const value = array[i * step];
-        if (capYPositionArray.length < Math.round(meterCount)) {
-          capYPositionArray.push(value);
-        }
-        ctx.fillStyle = capColor;
-        // draw the cap, with transition effect
-        if (value < capYPositionArray[i]) {
-          // let y = cHeight - (--capYPositionArray[i])
-          // eslint-disable-next-line no-plusplus
-          const preValue = --capYPositionArray[i];
-          const y = ((270 - preValue) * cHeight) / 270;
-          ctx.fillRect(i * (meterWidth + gap), y, meterWidth, capHeight);
-        } else {
-          // let y = cHeight - value
-          const y = ((270 - value) * cHeight) / 270;
-          ctx.fillRect(i * (meterWidth + gap), y, meterWidth, capHeight);
-          capYPositionArray[i] = value;
-        }
-        ctx.fillStyle = gradient; // set the fillStyle to gradient for a better look
-
-        // let y = cHeight - value + this.props.capHeight
-        const y = ((270 - value) * cHeight) / 270 + capHeight;
-        ctx.fillRect(i * (meterWidth + gap), y, meterWidth, cHeight); // the meter
-      }
-      animationId.current = requestAnimationFrame(drawMeter);
+  // read by the running animation, so new props apply without restarting it
+  const options = useRef<DrawOptions>({
+    capColor,
+    capHeight,
+    meterWidth,
+    meterCount,
+    meterColor,
+    gap,
+  });
+  useEffect(() => {
+    options.current = {
+      capColor,
+      capHeight,
+      meterWidth,
+      meterCount,
+      meterColor,
+      gap,
     };
-    animationId.current = requestAnimationFrame(drawMeter);
-  }, [capColor, capHeight, gap, meterColor, meterCount, meterWidth]);
-
-  // create analyser and connect media source
-  const setupAudioNode = useCallback((currentAudioEle: HTMLAudioElement) => {
-    if (!currentAudioEle) {
-      throw new Error('Audio element is not found');
-    }
-    if (!analyser.current && audioContext.current) {
-      analyser.current = audioContext.current.createAnalyser();
-      analyser.current.smoothingTimeConstant = 0.8;
-      analyser.current.fftSize = 2048;
-    }
-
-    if (!mediaEleSource.current && audioContext.current && analyser.current) {
-      mediaEleSource.current = audioContext.current.createMediaElementSource(currentAudioEle);
-      mediaEleSource.current.connect(analyser.current);
-      mediaEleSource.current.connect(audioContext.current.destination);
-    }
-
-    return analyser;
-  }, []);
-
-  // create or update audioContext
-  const prepareAPIs = useCallback(() => {
-    // fix browser vender for AudioContext and requestAnimationFrame
-    // window.AudioContext = window.AudioContext;
-    // window.AudioContext = window.AudioContext || window.webkitAudioContext
-    // || window.mozAudioContext || window.msAudioContext;
-    // window.requestAnimationFrame = window.requestAnimationFrame;
-    // window.requestAnimationFrame = window.requestAnimationFrame || window.webkitRequestAnimationFrame
-    // || window.mozRequestAnimationFrame || window.msRequestAnimationFrame;
-    // window.cancelAnimationFrame = window.cancelAnimationFrame;
-    // window.cancelAnimationFrame = window.cancelAnimationFrame || window.webkitCancelAnimationFrame || window.mozCancelAnimationFrame || window.msCancelAnimationFrame;
-    try {
-      audioContext.current = new window.AudioContext(); // 1.set audioContext
-    } catch (e) {
-      console.error('!Your browser does not support AudioContext');
-      console.error(e);
-    }
-  }, []);
-  const initAudioEvents = useCallback(() => {
-    if (audioEle.current) {
-      audioEle.current.onpause = () => {
-        playStatus.current = 'PAUSED';
-      };
-      audioEle.current.onplay = () => {
-        playStatus.current = 'PLAYING';
-        prepareAPIs();
-        const currentAnalyser = setupAudioNode(audioEle.current!);
-        drawSpectrum(currentAnalyser.current!);
-      };
-    }
-  }, [drawSpectrum, prepareAPIs, setupAudioNode]);
+  });
 
   useEffect(() => {
-    prepareElements();
-    initAudioEvents();
-  }, [prepareElements, initAudioEvents]);
+    const media = findMedia(audioId, audioEle);
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!media) {
+      console.error('react-audio-spectrum2: target audio element not found');
+      return undefined;
+    }
+    if (!canvas || !ctx) return undefined;
+
+    let analyser: AnalyserNode | undefined;
+    let data: Uint8Array<ArrayBuffer> = new Uint8Array(0);
+    let playing = false;
+    let frame = 0;
+    // height (0-255) of each cap; caps fall one step per frame
+    const caps: number[] = [];
+
+    const draw = () => {
+      const o = options.current;
+      const fullHeight = canvas.height;
+      const meterHeight = fullHeight - o.capHeight;
+
+      if (analyser && data.length !== analyser.frequencyBinCount) {
+        data = new Uint8Array(analyser.frequencyBinCount);
+      }
+      if (playing && analyser) analyser.getByteFrequencyData(data);
+      else data.fill(0);
+
+      ctx.clearRect(0, 0, canvas.width, fullHeight);
+      if (!playing && !caps.some((cap) => cap > 0)) {
+        frame = 0; // everything has fallen: stop until the next play
+        return;
+      }
+
+      let meterFill: string | CanvasGradient;
+      if (typeof o.meterColor === 'string') {
+        meterFill = o.meterColor;
+      } else {
+        meterFill = ctx.createLinearGradient(0, 0, 0, fullHeight);
+        for (const { stop, color } of o.meterColor) {
+          meterFill.addColorStop(stop, color);
+        }
+      }
+
+      const step = Math.max(1, Math.round(data.length / o.meterCount));
+      for (let i = 0; i < o.meterCount; i += 1) {
+        const value = data[i * step] ?? 0;
+        const previousCap = caps[i] ?? 0;
+        const cap = value < previousCap ? previousCap - 1 : value;
+        caps[i] = cap;
+        const x = i * (o.meterWidth + o.gap);
+
+        ctx.fillStyle = o.capColor;
+        const capY = ((FULL_SCALE - cap) * meterHeight) / FULL_SCALE;
+        ctx.fillRect(x, capY, o.meterWidth, o.capHeight);
+
+        ctx.fillStyle = meterFill;
+        const meterY =
+          ((FULL_SCALE - value) * meterHeight) / FULL_SCALE + o.capHeight;
+        ctx.fillRect(x, meterY, o.meterWidth, meterHeight);
+      }
+      frame = requestAnimationFrame(draw);
+    };
+
+    const start = () => {
+      playing = true;
+      const graph = audioGraph(media);
+      analyser = graph.analyser;
+      // a context created before any user gesture starts suspended
+      if (graph.context.state === 'suspended') {
+        graph.context.resume().catch(() => {});
+      }
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    const stop = () => {
+      playing = false; // the running frame lets the caps fall, then stops
+    };
+
+    media.addEventListener('play', start);
+    media.addEventListener('pause', stop);
+    media.addEventListener('ended', stop);
+    if (!media.paused) start();
+
+    return () => {
+      media.removeEventListener('play', start);
+      media.removeEventListener('pause', stop);
+      media.removeEventListener('ended', stop);
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
+  }, [audioId, audioEle]);
 
   return (
     <canvas
       ref={canvasRef}
-      id={canvasId}
+      id={id ?? generatedId}
       width={width}
       height={height}
-      {...restProps}
+      {...canvasProps}
     />
   );
-}
+});
+
+export default AudioSpectrum;
